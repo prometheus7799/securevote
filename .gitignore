@@ -1,0 +1,9 @@
+node_modules/
+.env
+build/
+
+# Uploaded voter ID documents are personal data; never commit them.
+backend/uploads/
+
+npm-debug.log*
+.DS_Store
