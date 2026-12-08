@@ -2,6 +2,11 @@ const express = require('express');
 const router = express.Router();
 
 const { verifyAdminToken } = require('../middleware/authMiddleware');
+const { createLoginLimiter } = require('../middleware/loginLimiter');
+const { getTurnout } = require('../controllers/analyticsController');
+
+// 5 failed logins per username and IP in 15 minutes, then 429
+const loginLimiter = createLoginLimiter();
 
 const {
     adminLogin,
@@ -21,7 +26,7 @@ const {
 } = require('../controllers/adminController');
 
 // ── AUTH (public) ────────────────────────────────────────────
-router.post('/login', adminLogin);
+router.post('/login', loginLimiter, adminLogin);
 
 // ── ELECTION MANAGEMENT ──────────────────────────────────────
 router.post('/election/create',         verifyAdminToken, createElection);
@@ -30,6 +35,9 @@ router.get('/election/current',         verifyAdminToken, getCurrentElection);
 router.get('/election/history',         verifyAdminToken, getElectionHistory);
 router.get('/election/results/:id',     verifyAdminToken, getElectionResults);
 router.put('/election/candidate/:id',   verifyAdminToken, updateCandidate);
+
+// ── ANALYTICS ────────────────────────────────────────────────
+router.get('/election/turnout/:id',     verifyAdminToken, getTurnout);
 
 // ── USER / VOTER MANAGEMENT ──────────────────────────────────
 router.get('/users',                        verifyAdminToken, getAllUsers);

@@ -1,6 +1,8 @@
 const pool = require('../config/db');
 const crypto = require('crypto');
+const bcrypt = require('bcrypt');
 const { JWT_SECRET } = require('../middleware/authMiddleware');
+const { voterRoom } = require('../realtime');
 const jwt = require('jsonwebtoken');
 const path = require('path');
 const fs = require('fs');
@@ -11,10 +13,24 @@ const fs = require('fs');
 // adminRoutes.js only maps endpoints to these functions.
 // ============================================================
 
-// Hardcoded admin credentials
-// In production these would be environment variables
+// ============================================================
+// Admin credentials come from the environment.
+//
+// ADMIN_PASSWORD_HASH is a bcrypt hash of the password, made with
+// `npm run hash-password -- <password>`, so the server never
+// stores or compares the password itself.
+//
+// Older setups only have ADMIN_PASSWORD (plaintext). It still
+// works: it is hashed once at start-up, so login uses the same
+// bcrypt check, and a warning asks for the hash instead.
+// ============================================================
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME;
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+
+let adminPasswordHash = process.env.ADMIN_PASSWORD_HASH || null;
+if (!adminPasswordHash && process.env.ADMIN_PASSWORD) {
+    adminPasswordHash = bcrypt.hashSync(process.env.ADMIN_PASSWORD, 10);
+    console.warn("[admin] ADMIN_PASSWORD is plaintext; set ADMIN_PASSWORD_HASH instead (npm run hash-password).");
+}
 
 
 // ============================================================
@@ -28,7 +44,14 @@ exports.adminLogin = async (req, res) => {
         return res.status(400).json({ message: "Username and password are required." });
     }
 
-    if (username !== ADMIN_USERNAME || password !== ADMIN_PASSWORD) {
+    if (!ADMIN_USERNAME || !adminPasswordHash) {
+        return res.status(503).json({ message: "Admin login is not configured on this server." });
+    }
+
+    // bcrypt.compare runs even when the username is wrong, so the
+    // response time does not reveal whether the username exists.
+    const passwordOk = await bcrypt.compare(String(password), adminPasswordHash);
+    if (username !== ADMIN_USERNAME || !passwordOk) {
         return res.status(401).json({ message: "Invalid admin credentials." });
     }
 
@@ -360,10 +383,10 @@ exports.verifyUser = async (req, res) => {
             [username, 'ADMIN_VERIFIED_USER']
         );
 
-        // Notify the specific user via Socket.io
+        // Notify only this voter (their room), not every client
         const io = req.app.get('io');
         if (io) {
-            io.emit(`userStatusUpdate_${username}`, {
+            io.to(voterRoom(username)).emit('userStatusUpdate', {
                 verification_status: 'verified'
             });
         }
@@ -416,7 +439,7 @@ exports.rejectUser = async (req, res) => {
         // Notify the specific user
         const io = req.app.get('io');
         if (io) {
-            io.emit(`userStatusUpdate_${username}`, {
+            io.to(voterRoom(username)).emit('userStatusUpdate', {
                 verification_status: 'rejected',
                 rejection_reason: reason.trim()
             });
@@ -470,7 +493,7 @@ exports.requestReupload = async (req, res) => {
         // Notify the specific user
         const io = req.app.get('io');
         if (io) {
-            io.emit(`userStatusUpdate_${username}`, {
+            io.to(voterRoom(username)).emit('userStatusUpdate', {
                 verification_status: 'reupload_required',
                 rejection_reason: reason.trim()
             });

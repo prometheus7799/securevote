@@ -6,7 +6,12 @@ const router = express.Router();
 const { registerUser, loginUser, getUserProfile } = require('../services/authService');
 const { upload, getRelativePath } = require('../middleware/uploadMiddleware');
 const { verifyVoterToken, requireSelf } = require('../middleware/authMiddleware');
+const { createLoginLimiter } = require('../middleware/loginLimiter');
+const { ADMIN_ROOM } = require('../realtime');
 const pool = require('../config/db');
+
+// 5 failed logins per username and IP in 15 minutes, then 429
+const loginLimiter = createLoginLimiter();
 
 // ============================================================
 // Auth Routes
@@ -70,7 +75,7 @@ router.post('/register', async (req, res) => {
 // POST /api/auth/login
 // Returns a voter JWT: { sub: username, role: 'voter' }
 // ============================================================
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
     const { username, password } = req.body;
 
     if (!username || !password) {
@@ -91,7 +96,8 @@ router.post('/login', async (req, res) => {
     } catch (err) {
         console.error("Login Error:", err.message);
         await logAction(username, 'LOGIN_FAILED');
-        res.status(400).json({ message: err.message });
+        // 401, not 400: the request was well formed, the credentials were wrong
+        res.status(401).json({ message: err.message });
     }
 });
 
@@ -206,10 +212,10 @@ router.post('/upload-id', verifyVoterToken, upload.single('id_image'), async (re
 
         await logAction(username, 'ID_DOCUMENT_UPLOADED');
 
-        // Notify admin via Socket.io that a new verification request is pending
+        // Notify admins (their room only) that a verification request is pending
         const io = req.app.get('io');
         if (io) {
-            io.emit('newVerificationRequest', { username });
+            io.to(ADMIN_ROOM).emit('newVerificationRequest', { username });
         }
 
         res.json({

@@ -341,13 +341,16 @@ function App() {
 
   // ============================================================
   // Socket.io — User-specific verification status update
+  // The socket reconnects with the voter token, so the server puts
+  // it in this voter's own room; status updates are sent only there.
   // ============================================================
   useEffect(() => {
     if (!user) return;
 
-    const eventName = `userStatusUpdate_${user}`;
+    socket.auth = { token: localStorage.getItem("voter_token") };
+    socket.disconnect().connect();
 
-    socket.on(eventName, async (data) => {
+    socket.on("userStatusUpdate", async (data) => {
       setVerificationStatus(data.verification_status);
 
       if (data.rejection_reason) {
@@ -361,7 +364,10 @@ function App() {
     });
 
     return () => {
-      socket.off(eventName);
+      socket.off("userStatusUpdate");
+      // logged out: reconnect without a token (public events only)
+      socket.auth = {};
+      socket.disconnect().connect();
     };
   }, [user]);
 

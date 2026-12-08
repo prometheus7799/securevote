@@ -92,7 +92,8 @@ function ElectionControl({ token }) {
   useEffect(() => {
     const socketUrl = "http://localhost:5000";
     const { io } = require("socket.io-client");
-    const adminSocket = io(socketUrl);
+    // The admin token puts this socket in the server's "admins" room
+    const adminSocket = io(socketUrl, { auth: { token: localStorage.getItem("admin_token") } });
 
     adminSocket.on("electionStateUpdate", () => {
       fetchElection();

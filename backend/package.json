@@ -3,9 +3,10 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test \"test/**/*.test.js\"",
     "dev": "nodemon server.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "hash-password": "node scripts/hash-password.js"
   },
   "keywords": [],
   "author": "",
@@ -23,6 +24,12 @@
     "socket.io": "^4.8.3"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "@electric-sql/pglite": "0.5.11",
+    "@electric-sql/pglite-socket": "0.2.14",
+    "nodemon": "^3.1.14",
+    "socket.io-client": "4.8.3"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
