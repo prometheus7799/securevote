@@ -1,11 +1,15 @@
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 
 // ============================================================
 // Upload Middleware — Multer Configuration
 // Supports: JPG, PNG, PDF, DOC, DOCX
 // Max size: 10MB
+// File names are random UUIDs. Nothing the client sends is used
+// to build the path, so a crafted field cannot move the file out
+// of uploads/voter-ids or make its name guessable.
 // ============================================================
 
 const uploadDir = path.join(__dirname, '..', 'uploads', 'voter-ids');
@@ -18,10 +22,9 @@ const storage = multer.diskStorage({
         cb(null, uploadDir);
     },
     filename: (req, file, cb) => {
-        const username = req.body.username || 'unknown';
-        const timestamp = Date.now();
+        // fileFilter has already limited ext to the allowed list
         const ext = path.extname(file.originalname).toLowerCase();
-        cb(null, `${username}_${timestamp}${ext}`);
+        cb(null, `${crypto.randomUUID()}${ext}`);
     }
 });
 

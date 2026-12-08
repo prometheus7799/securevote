@@ -27,8 +27,9 @@ function Register({ setUser, setShowRegister }) {
       return "All fields are required.";
     }
 
-    if (username.length < 3) {
-      return "Username must be at least 3 characters.";
+    // Same rule as the server (authService.registerUser)
+    if (!/^[a-z0-9_]{3,30}$/.test(username)) {
+      return "Username must be 3-30 characters: lowercase letters, digits or underscores.";
     }
 
     if (password.length < 6) {
@@ -87,8 +88,10 @@ function Register({ setUser, setShowRegister }) {
         return;
       }
 
-      localStorage.setItem("user_id", formData.username);
-      setUser(formData.username);
+      // Registration returns a voter token, so the user is logged in straight away
+      localStorage.setItem("voter_token", data.token);
+      localStorage.setItem("user_id", data.user.username);
+      setUser(data.user.username);
 
     } catch (err) {
       console.error("Register Error:", err);
@@ -125,7 +128,7 @@ function Register({ setUser, setShowRegister }) {
           <label className="field-label">Username</label>
           <input
             name="username"
-            placeholder="Choose a username"
+            placeholder="3-30 chars: a-z, 0-9, _"
             onChange={handleChange}
             className="input-field"
           />

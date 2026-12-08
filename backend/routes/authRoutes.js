@@ -1,8 +1,11 @@
 const express = require('express');
+const path = require('path');
+const fs = require('fs');
 const router = express.Router();
 
 const { registerUser, loginUser, getUserProfile } = require('../services/authService');
 const { upload, getRelativePath } = require('../middleware/uploadMiddleware');
+const { verifyVoterToken, requireSelf } = require('../middleware/authMiddleware');
 const pool = require('../config/db');
 
 // ============================================================
@@ -32,6 +35,7 @@ const logAction = async (userId, action, electionId = null) => {
 // REGISTER
 // POST /api/auth/register
 // Collects: username, password, full_name, dob, email, phone
+// Returns a voter token, like login
 // ID upload happens separately after login
 // ============================================================
 router.post('/register', async (req, res) => {
@@ -44,13 +48,14 @@ router.post('/register', async (req, res) => {
     }
 
     try {
-        const user = await registerUser({ username, password, full_name, dob, email, phone });
+        const { user, token } = await registerUser({ username, password, full_name, dob, email, phone });
 
         await logAction(username, 'USER_REGISTERED');
 
         res.json({
             message: "Registered successfully.",
-            user
+            user,
+            token
         });
 
     } catch (err) {
@@ -63,6 +68,7 @@ router.post('/register', async (req, res) => {
 // ============================================================
 // LOGIN
 // POST /api/auth/login
+// Returns a voter JWT: { sub: username, role: 'voter' }
 // ============================================================
 router.post('/login', async (req, res) => {
     const { username, password } = req.body;
@@ -72,13 +78,14 @@ router.post('/login', async (req, res) => {
     }
 
     try {
-        const user = await loginUser({ username, password });
+        const { user, token } = await loginUser({ username, password });
 
         await logAction(username, 'LOGIN_SUCCESS');
 
         res.json({
             message: "Login successful.",
-            user
+            user,
+            token
         });
 
     } catch (err) {
@@ -93,14 +100,23 @@ router.post('/login', async (req, res) => {
 // UPLOAD ID DOCUMENT
 // POST /api/auth/upload-id
 // Called after login when user completes their profile
-// Accepts: username, id_type, id_number, file (image/pdf)
+// Accepts: id_type, id_number, file (image/pdf)
+// The token is checked before multer runs, so anonymous requests
+// never write a file. The user is the token's subject.
 // ============================================================
-router.post('/upload-id', upload.single('id_image'), async (req, res) => {
-    const { username, id_type, id_number } = req.body;
+router.post('/upload-id', verifyVoterToken, upload.single('id_image'), async (req, res) => {
+    const username = req.user.sub;
+    const { id_type, id_number } = req.body;
 
-    if (!username || !id_type || !id_number) {
+    // multer has already saved the file; remove it if the upload is refused
+    const discardUpload = () => {
+        if (req.file) fs.rmSync(req.file.path, { force: true });
+    };
+
+    if (!id_type || !id_number) {
+        discardUpload();
         return res.status(400).json({
-            message: "Username, ID type, and ID number are required."
+            message: "ID type and ID number are required."
         });
     }
 
@@ -118,6 +134,7 @@ router.post('/upload-id', upload.single('id_image'), async (req, res) => {
         );
 
         if (userCheck.rows.length === 0) {
+            discardUpload();
             return res.status(404).json({ message: "User not found." });
         }
 
@@ -126,12 +143,14 @@ router.post('/upload-id', upload.single('id_image'), async (req, res) => {
         // Only allow upload if status is incomplete, reupload_required
         // Verified and rejected users cannot re-upload
         if (currentStatus === 'verified') {
+            discardUpload();
             return res.status(400).json({
                 message: "Your account is already verified. No re-upload needed."
             });
         }
 
         if (currentStatus === 'rejected') {
+            discardUpload();
             return res.status(400).json({
                 message: "Your account has been permanently rejected. Contact the administrator."
             });
@@ -144,6 +163,7 @@ router.post('/upload-id', upload.single('id_image'), async (req, res) => {
         );
 
         if (idCheck.rows.length > 0) {
+            discardUpload();
             return res.status(400).json({
                 message: "This ID number is already registered with another account."
             });
@@ -159,8 +179,6 @@ router.post('/upload-id', upload.single('id_image'), async (req, res) => {
         );
 
         if (oldImageResult.rows[0]?.id_image_path) {
-            const path = require('path');
-            const fs = require('fs');
             const oldPath = path.join(__dirname, '..', oldImageResult.rows[0].id_image_path);
             if (fs.existsSync(oldPath)) {
                 fs.unlinkSync(oldPath);
@@ -201,6 +219,7 @@ router.post('/upload-id', upload.single('id_image'), async (req, res) => {
 
     } catch (err) {
         console.error("Upload ID Error:", err.message);
+        discardUpload();
         res.status(500).json({ error: err.message });
     }
 });
@@ -208,12 +227,12 @@ router.post('/upload-id', upload.single('id_image'), async (req, res) => {
 
 // ============================================================
 // GET PROFILE
-// GET /api/auth/profile/:username
+// GET /api/auth/profile/:username  (own account only)
 // Returns full profile with masked ID number
 // ============================================================
-router.get('/profile/:username', async (req, res) => {
+router.get('/profile/:username', verifyVoterToken, requireSelf, async (req, res) => {
     try {
-        const user = await getUserProfile(req.params.username);
+        const user = await getUserProfile(req.user.sub);
         res.json(user);
     } catch (err) {
         console.error("Profile Error:", err.message);
@@ -224,16 +243,16 @@ router.get('/profile/:username', async (req, res) => {
 
 // ============================================================
 // GET VERIFICATION STATUS
-// GET /api/auth/status/:username
+// GET /api/auth/status/:username  (own account only)
 // Lightweight endpoint — only returns verification status
 // Used by App.js to check user state on load
 // ============================================================
-router.get('/status/:username', async (req, res) => {
+router.get('/status/:username', verifyVoterToken, requireSelf, async (req, res) => {
     try {
         const result = await pool.query(
             `SELECT verification_status, rejection_reason
              FROM users WHERE username = $1`,
-            [req.params.username]
+            [req.user.sub]
         );
 
         if (result.rows.length === 0) {

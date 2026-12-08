@@ -19,8 +19,10 @@ function Login({ setUser, setShowRegister }) {
         return;
       }
 
-      localStorage.setItem("user_id", username);
-      setUser(username);
+      // Voter JWT; App.js sends it as "Authorization: Bearer <token>"
+      localStorage.setItem("voter_token", data.token);
+      localStorage.setItem("user_id", data.user.username);
+      setUser(data.user.username);
     } catch (err) {
       console.error("Login error:", err);
       alert("Server error occurred!");

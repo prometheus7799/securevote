@@ -1,7 +1,13 @@
 const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
+const { JWT_SECRET } = require('../middleware/authMiddleware');
 
 const SALT_ROUNDS = 10;
+
+// Lowercase letters, digits and underscore only. Usernames end up in
+// audit logs and socket event names, so keep them plain.
+const USERNAME_PATTERN = /^[a-z0-9_]{3,30}$/;
 
 // ============================================================
 // Auth Service — Adapter Pattern
@@ -24,10 +30,29 @@ const SALT_ROUNDS = 10;
 
 
 // ============================================================
+// ISSUE VOTER TOKEN
+// Signed JWT the client sends as "Authorization: Bearer <token>".
+// verifyVoterToken reads the voter's identity from `sub`.
+// ============================================================
+const issueVoterToken = (username) => {
+    return jwt.sign(
+        { sub: username, role: 'voter' },
+        JWT_SECRET,
+        { expiresIn: '8h' }
+    );
+};
+
+
+// ============================================================
 // REGISTER USER
 // Hashes password and inserts new user into DB
+// Returns { user, token } so the client is logged in straight away
 // ============================================================
 const registerUser = async ({ username, password, full_name, dob, email, phone }) => {
+
+    if (!USERNAME_PATTERN.test(username)) {
+        throw new Error('Username must be 3-30 characters: lowercase letters, digits or underscores.');
+    }
 
     // Check if username already exists
     const existingUsername = await pool.query(
@@ -75,13 +100,13 @@ const registerUser = async ({ username, password, full_name, dob, email, phone }
         [username, hashedPassword, full_name, dob, email, phone]
     );
 
-    return result.rows[0];
+    return { user: result.rows[0], token: issueVoterToken(username) };
 };
 
 
 // ============================================================
 // LOGIN USER
-// Validates credentials and returns user data
+// Validates credentials and returns { user, token }
 // ============================================================
 const loginUser = async ({ username, password }) => {
 
@@ -107,17 +132,20 @@ const loginUser = async ({ username, password }) => {
         [username]
     );
 
-    // Return safe user object (no password)
+    // Return safe user object (no password) and a voter session token
     return {
-        username: user.username,
-        full_name: user.full_name,
-        email: user.email,
-        phone: user.phone,
-        dob: user.dob,
-        verification_status: user.verification_status,
-        rejection_reason: user.rejection_reason,
-        created_at: user.created_at,
-        last_login: new Date()
+        user: {
+            username: user.username,
+            full_name: user.full_name,
+            email: user.email,
+            phone: user.phone,
+            dob: user.dob,
+            verification_status: user.verification_status,
+            rejection_reason: user.rejection_reason,
+            created_at: user.created_at,
+            last_login: new Date()
+        },
+        token: issueVoterToken(user.username)
     };
 };
 
@@ -125,6 +153,7 @@ const loginUser = async ({ username, password }) => {
 // ============================================================
 // GET USER PROFILE
 // Returns full profile data for a given username
+// The ID number is returned masked only, never in full
 // ============================================================
 const getUserProfile = async (username) => {
 
@@ -157,6 +186,7 @@ const getUserProfile = async (username) => {
         const masked = user.id_number.slice(-4).padStart(user.id_number.length, 'X');
         user.id_number_masked = masked;
     }
+    delete user.id_number;
 
     return user;
 };

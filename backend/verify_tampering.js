@@ -16,6 +16,43 @@ const crypto = require('crypto');
 
 
 // ============================================================
+// VOTE HASH — the one definition, also used by castVote
+//
+// Version 2 (current): SHA-256 of a canonical JSON array
+//   [election_id, user_id, candidate_id, timestamp, prev_hash]
+// JSON keeps field boundaries unambiguous ("ab"+"12" can no
+// longer equal "ab1"+"2") and covers election_id.
+// The timestamp is the UTC ISO string. votes.timestamp is
+// TIMESTAMPTZ, so it reads back as the same instant whatever
+// the server's time zone.
+//
+// Version 1 (votes cast before this change): plain concatenation
+// user_id + candidate_id + timestamp + prev_hash. Kept only so
+// those existing chains still verify.
+// ============================================================
+const HASH_VERSION = 2;
+
+const computeVoteHash = (vote) => {
+    const timestampString = new Date(vote.timestamp).toISOString();
+
+    const input = vote.hash_version === HASH_VERSION
+        ? JSON.stringify([
+            Number(vote.election_id),
+            String(vote.user_id),
+            Number(vote.candidate_id),
+            timestampString,
+            vote.prev_hash
+        ])
+        : vote.user_id + vote.candidate_id + timestampString + vote.prev_hash;
+
+    return crypto
+        .createHash('sha256')
+        .update(input)
+        .digest('hex');
+};
+
+
+// ============================================================
 // VERIFY SINGLE ELECTION CHAIN
 // Internal helper — verifies one election's vote chain
 // ============================================================
@@ -62,21 +99,15 @@ const verifyElectionChain = async (election_id, election_title) => {
         }
 
         // Check 2: Data integrity
-        // Did someone alter candidate_id or user_id in the DB?
-        const timestampString = new Date(vote.timestamp).toISOString();
-        const rawData = vote.user_id + vote.candidate_id + timestampString;
-
-        const recomputedHash = crypto
-            .createHash('sha256')
-            .update(rawData + vote.prev_hash)
-            .digest('hex');
+        // Did someone alter the voter, candidate, election or time in the DB?
+        const recomputedHash = computeVoteHash(vote);
 
         if (recomputedHash !== vote.hash) {
             isSecure = false;
             tamperedAt = {
                 vote_id: vote.id,
                 type: 'DATA_TAMPER',
-                message: 'Vote data was silently altered. The user_id or candidate_id was modified.',
+                message: 'Vote data was silently altered. The user_id, candidate_id, election_id or timestamp was modified.',
                 original_hash: vote.hash.substring(0, 20) + '...',
                 recomputed_hash: recomputedHash.substring(0, 20) + '...'
             };
@@ -168,12 +199,7 @@ const verifyIntegrity = async () => {
                     break;
                 }
 
-                const timestampString = new Date(vote.timestamp).toISOString();
-                const rawData = vote.user_id + vote.candidate_id + timestampString;
-                const recomputedHash = crypto
-                    .createHash('sha256')
-                    .update(rawData + vote.prev_hash)
-                    .digest('hex');
+                const recomputedHash = computeVoteHash(vote);
 
                 if (recomputedHash !== vote.hash) {
                     legacySecure = false;
@@ -290,4 +316,4 @@ if (require.main === module) {
 }
 
 
-module.exports = { verifyIntegrity };
+module.exports = { verifyIntegrity, computeVoteHash, HASH_VERSION };

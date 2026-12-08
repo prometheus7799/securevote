@@ -3,7 +3,6 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const http = require('http');
-const path = require('path');
 const cron = require('node-cron');
 const { Server } = require('socket.io');
 
@@ -27,7 +26,8 @@ const io = new Server(server, {
 // ============================================================
 app.use(cors());
 app.use(express.json());
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// No static route for uploads/: voter ID documents are served only
+// through the admin-authenticated GET /api/admin/users/id-image/:username
 
 // ============================================================
 // ROUTES

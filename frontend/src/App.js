@@ -12,10 +12,39 @@ import "./index.css";
 // ============================================================
 const socket = io("http://localhost:5000");
 
+// ============================================================
+// Helper — Authenticated fetch with the voter JWT
+// The server takes the voter's identity from this token only.
+// A 401 means it is missing, invalid or expired: drop the
+// session and reload, which shows the login screen.
+// ============================================================
+const voterFetch = async (url, options = {}) => {
+  const token = localStorage.getItem("voter_token");
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      ...(options.headers || {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+
+  if (res.status === 401 && token) {
+    localStorage.removeItem("voter_token");
+    localStorage.removeItem("user_id");
+    window.location.reload();
+  }
+
+  return res;
+};
+
 function App() {
 
   // ── Auth State ──────────────────────────────────────────────
-  const [user, setUser] = useState(localStorage.getItem("user_id"));
+  // A stored username without a token (sessions from before voter
+  // tokens existed) counts as logged out.
+  const [user, setUser] = useState(
+    localStorage.getItem("voter_token") ? localStorage.getItem("user_id") : null
+  );
   const [showRegister, setShowRegister] = useState(false);
   const [showAdminLogin, setShowAdminLogin] = useState(false);
   const [adminToken, setAdminToken] = useState(localStorage.getItem("admin_token"));
@@ -39,7 +68,6 @@ function App() {
   // ── Voting State ────────────────────────────────────────────
   const [results, setResults] = useState([]);
   const [hasVoted, setHasVoted] = useState(false);
-  const [votedFor, setVotedFor] = useState(null);
   const [receiptHash, setReceiptHash] = useState(null);
 
   // ── Voting History ──────────────────────────────────────────
@@ -55,7 +83,8 @@ function App() {
   // ============================================================
   const fetchVerificationStatus = useCallback(async (username) => {
     try {
-      const res = await fetch(`http://localhost:5000/api/auth/status/${username}`);
+      const res = await voterFetch(`http://localhost:5000/api/auth/status/${username}`);
+      if (!res.ok) return;
       const data = await res.json();
       setVerificationStatus(data.verification_status);
       setRejectionReason(data.rejection_reason || null);
@@ -66,15 +95,14 @@ function App() {
 
   const fetchVoteStatus = useCallback(async (username) => {
     try {
-      const res = await fetch(`http://localhost:5000/api/vote/check/${username}`);
+      const res = await voterFetch(`http://localhost:5000/api/vote/check/${username}`);
+      if (!res.ok) return;
       const data = await res.json();
       if (data.voted) {
         setHasVoted(true);
-        setVotedFor(data.candidate);
         setReceiptHash(data.hash);
       } else {
         setHasVoted(false);
-        setVotedFor(null);
         setReceiptHash(null);
       }
     } catch (err) {
@@ -84,7 +112,8 @@ function App() {
 
   const fetchVotingHistory = useCallback(async (username) => {
     try {
-      const res = await fetch(`http://localhost:5000/api/vote/history/${username}`);
+      const res = await voterFetch(`http://localhost:5000/api/vote/history/${username}`);
+      if (!res.ok) return;
       const data = await res.json();
       setVotingHistory(data);
     } catch (err) {
@@ -94,7 +123,7 @@ function App() {
 
   const fetchResults = useCallback(async () => {
     try {
-      const res = await fetch("http://localhost:5000/api/vote/results");
+      const res = await voterFetch("http://localhost:5000/api/vote/results");
       const data = await res.json();
       if (data.candidates && data.candidates.length > 0) {
         data.candidates.sort((a, b) => a.id - b.id);
@@ -107,7 +136,7 @@ function App() {
 
   const fetchElectionState = useCallback(async () => {
     try {
-      const res = await fetch("http://localhost:5000/api/vote/results");
+      const res = await voterFetch("http://localhost:5000/api/vote/results");
       const data = await res.json();
 
       if (data.election) {
@@ -171,7 +200,6 @@ function App() {
     if (!user) return;
 
     setHasVoted(false);
-    setVotedFor(null);
     setReceiptHash(null);
     setProfileData(null);
     setShowProfile(false);
@@ -211,7 +239,7 @@ function App() {
 
     const poll = setInterval(async () => {
       try {
-        const res = await fetch("http://localhost:5000/api/vote/results");
+        const res = await voterFetch("http://localhost:5000/api/vote/results");
         const data = await res.json();
 
         if (!data.election) return;
@@ -282,7 +310,6 @@ function App() {
           setElectionEnded(false);
           setWinnerData(null);
           setHasVoted(false);
-          setVotedFor(null);
           setReceiptHash(null);
           fetchResultsRef.current();
           if (userRef.current) fetchVoteStatusRef.current(userRef.current);
@@ -365,7 +392,7 @@ function App() {
   // ============================================================
   useEffect(() => {
     if (user && showProfile && !profileData) {
-      fetch(`http://localhost:5000/api/auth/profile/${user}`)
+      voterFetch(`http://localhost:5000/api/auth/profile/${user}`)
         .then(res => res.json())
         .then(data => setProfileData(data))
         .catch(console.error);
@@ -387,11 +414,6 @@ function App() {
     return new Date().getFullYear() - new Date(dob).getFullYear();
   };
 
-  const maskId = (idNumber) => {
-    if (!idNumber) return "—";
-    return idNumber.slice(-4).padStart(idNumber.length, "X");
-  };
-
   const formatDateTime = (dt) => {
     if (!dt) return "—";
     return new Date(dt).toLocaleString("en-IN", {
@@ -410,20 +432,20 @@ function App() {
     if (!confirmed) return;
 
     try {
-      const res = await fetch("http://localhost:5000/api/vote/cast", {
+      // The server identifies the voter from the token, not the body
+      const res = await voterFetch("http://localhost:5000/api/vote/cast", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_id: user, candidate_id: candidateId }),
+        body: JSON.stringify({ candidate_id: candidateId }),
       });
 
       const data = await res.json();
 
       if (res.ok) {
         setShowManifesto(null);
-        const verifyRes = await fetch(`http://localhost:5000/api/vote/check/${user}`);
+        const verifyRes = await voterFetch(`http://localhost:5000/api/vote/check/${user}`);
         const verifyData = await verifyRes.json();
         setHasVoted(true);
-        setVotedFor(verifyData.candidate);
         setReceiptHash(verifyData.hash);
         fetchVotingHistory(user);
       } else {
@@ -440,6 +462,7 @@ function App() {
   // ============================================================
   const handleLogout = () => {
     localStorage.removeItem("user_id");
+    localStorage.removeItem("voter_token");
     localStorage.removeItem("admin_token");
     localStorage.removeItem("admin_username");
     setUser(null);
@@ -450,7 +473,6 @@ function App() {
     setElectionEnded(false);
     setWinnerData(null);
     setHasVoted(false);
-    setVotedFor(null);
     setReceiptHash(null);
     setShowProfileCompletion(false);
   };
@@ -509,7 +531,6 @@ function App() {
   if (showProfileCompletion) {
     return (
       <ProfileCompletion
-        username={user}
         verificationStatus={verificationStatus}
         rejectionReason={rejectionReason}
         onComplete={(newStatus) => {
@@ -753,8 +774,9 @@ function App() {
           <h1 className="vote-title">Official Ballot</h1>
           <div className="glass-panel text-center receipt-card" style={{ maxWidth: "500px" }}>
             <h2>Vote Cast Successfully</h2>
-            <p className="auth-link-text">You have officially locked in your vote for:</p>
-            <h3 className="voted-candidate">{votedFor}</h3>
+            <p className="auth-link-text">
+              Your vote is recorded. Keep this receipt; it does not reveal your choice.
+            </p>
             <div className="hash-receipt">
               <small>Cryptographic Hash Receipt</small>
               <div className="hash-code">{receiptHash}</div>
@@ -901,7 +923,7 @@ function App() {
               </div>
               <div className="profile-item">
                 <span className="detail-label">ID Number</span>
-                <span className="detail-value">{maskId(profileData.id_number)}</span>
+                <span className="detail-value">{profileData.id_number_masked || "—"}</span>
               </div>
             </div>
             {profileData.rejection_reason && (

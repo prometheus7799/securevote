@@ -12,7 +12,7 @@ const ID_TYPES = [
   "Other",
 ];
 
-function ProfileCompletion({ username, onComplete, verificationStatus, rejectionReason, onCancel }) {
+function ProfileCompletion({ onComplete, verificationStatus, rejectionReason, onCancel }) {
   const [idType, setIdType] = useState("");
   const [idNumber, setIdNumber] = useState("");
   const [idImage, setIdImage] = useState(null);
@@ -64,14 +64,15 @@ function ProfileCompletion({ username, onComplete, verificationStatus, rejection
     setError("");
 
     try {
+      // No username field: the server takes the user from the token
       const formData = new FormData();
-      formData.append("username", username);
       formData.append("id_type", idType);
       formData.append("id_number", idNumber.trim());
       formData.append("id_image", idImage);
 
       const res = await fetch("http://localhost:5000/api/auth/upload-id", {
         method: "POST",
+        headers: { Authorization: `Bearer ${localStorage.getItem("voter_token")}` },
         body: formData,
       });
 
